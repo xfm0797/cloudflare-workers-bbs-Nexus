@@ -1,7 +1,7 @@
 import type { Env } from './env';
 import type { Ctx } from './types';
 import { detectLocale, translator, isLocale } from './lib/i18n';
-import { loadUser, timingSafeEqual } from './lib/auth';
+import { loadUser, readSession, timingSafeEqual } from './lib/auth';
 import { getSettings, unreadNotifications, unreadConversations, touchUser } from './lib/db';
 import {
   clientIp,
@@ -155,7 +155,10 @@ export default {
     // 本地开发没有该 binding 时，回退到 Cache API / 内存桶。
     if (path !== '/healthz') {
       const scope = path === '/search' ? 'search' : path.startsWith('/api/') ? 'api-get' : 'page';
-      const signedIn = !!getCookie(req, 'bbs_sess');
+      // 必须验签后才算已登录：仅看 bbs_sess 是否存在的话，随手伪造一个 cookie
+      // 就能从匿名 40 次/分 切到登录用户 180 次/分。这里只做 HMAC 验签（不查 D1），
+      // token_version 仍由后续 loadUser 与数据库比对。
+      const signedIn = !!(env.SESSION_SECRET && (await readSession(req, env.SESSION_SECRET)));
       const ip = clientIp(req);
       const key = `${signedIn ? 'u' : 'a'}:${ip}`;
       // 与 wrangler.toml 的 [[ratelimits]] 保持一致：匿名 40、登录 180、搜索 10（每分钟）

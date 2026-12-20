@@ -319,7 +319,7 @@ The same layer rate-limits per IP via the **native Workers Rate Limiting binding
 
 | Subject | Quota |
 |---|---|
-| Anonymous visitors (no `bbs_sess`) | 40 req/min |
+| Anonymous visitors (no valid signed `bbs_sess`) | 40 req/min |
 | Signed-in users | 180 req/min |
 | `/search` | 10 req/min |
 
