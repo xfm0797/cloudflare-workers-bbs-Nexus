@@ -55,13 +55,14 @@ export function renderMarkdown(input: string): string {
   const codeBlocks: string[] = [];
   text = text.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_m, lang: string, code: string) => {
     const idx = codeBlocks.push(`<pre class="code-block" data-lang="${escapeHtml(lang.trim())}"><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`) - 1;
-    return `\n@@CB${idx}@@\n`;
+    // 用户输入中的 NUL 已在上方剥离，带 NUL 的占位符不可能与正文冲突（如正文里写 @@CB0@@）
+    return `\n\u0000CB${idx}\u0000\n`;
   });
 
   const inlineCodes: string[] = [];
   text = text.replace(/`([^`\n]+)`/g, (_m, code: string) => {
     const idx = inlineCodes.push(`<code class="inline-code">${escapeHtml(code)}</code>`) - 1;
-    return `@@IC${idx}@@`;
+    return `\u0000IC${idx}\u0000`;
   });
 
   const escaped = escapeHtml(text);
@@ -100,7 +101,7 @@ export function renderMarkdown(input: string): string {
   for (const raw of lines) {
     const line = raw.replace(/\s+$/, '');
 
-    const cb = line.match(/^@@CB(\d+)@@$/);
+    const cb = line.match(/^\u0000CB(\d+)\u0000$/);
     if (cb) {
       flushAll();
       out.push(codeBlocks[Number(cb[1])] ?? '');
@@ -165,7 +166,7 @@ export function renderMarkdown(input: string): string {
   flushAll();
 
   let html = out.join('\n');
-  html = html.replace(/@@IC(\d+)@@/g, (_m, i: string) => inlineCodes[Number(i)] ?? '');
+  html = html.replace(/\u0000IC(\d+)\u0000/g, (_m, i: string) => inlineCodes[Number(i)] ?? '');
   return html;
 }
 

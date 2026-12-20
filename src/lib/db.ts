@@ -1,7 +1,7 @@
 import type { Env } from '../env';
 import type { Category, Post, Topic, User } from './types';
 import type { TopicRow } from '../types';
-import { excerptOf, slugify } from './utils';
+import { escapeLike, excerptOf, slugify } from './utils';
 import { renderMarkdown, extractMentions } from './markdown';
 import { invalidateMemo, memo } from './cache';
 
@@ -96,8 +96,9 @@ function topicWhere(opts: ListTopicsOptions): { sql: string; params: unknown[] }
   }
   if (opts.sort === 'unanswered') clauses.push('t.reply_count = 0');
   if (opts.search) {
-    clauses.push('(t.title LIKE ? OR t.excerpt LIKE ?)');
-    params.push(`%${opts.search}%`, `%${opts.search}%`);
+    const pattern = `%${escapeLike(opts.search)}%`;
+    clauses.push("(t.title LIKE ? ESCAPE '\\' OR t.excerpt LIKE ? ESCAPE '\\')");
+    params.push(pattern, pattern);
   }
   return { sql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
@@ -365,38 +366,45 @@ export async function toggleLike(
       );
   if (!target) return null;
 
-  const existing = await first<{ n: number }>(
-    env,
-    'SELECT COUNT(*) AS n FROM likes WHERE user_id = ? AND target_type = ? AND target_id = ?',
-    userId,
-    targetType,
-    targetId,
-  );
-  const liked = (existing?.n ?? 0) > 0;
+  // 同一 batch 在 D1 中是一个事务：用 changes() 在库内判断上一条是否命中，
+  // 并发双击时后到的事务会看到先到事务的结果，不会重复 +1 / -1。
+  const validSql =
+    targetType === 'topic'
+      ? 'EXISTS (SELECT 1 FROM topics WHERE id = ? AND is_deleted = 0)'
+      : 'EXISTS (SELECT 1 FROM posts p JOIN topics t ON t.id = p.topic_id WHERE p.id = ? AND p.is_deleted = 0 AND t.is_deleted = 0)';
+  const results = await env.DB.batch([
+    // 1) 已点赞则删除（changes()=1），未点赞则删除 0 行（changes()=0）
+    env.DB.prepare(`DELETE FROM likes WHERE user_id = ? AND target_type = ? AND target_id = ? AND ${validSql}`).bind(
+      userId,
+      targetType,
+      targetId,
+      targetId,
+    ),
+    // 2) 刚取消点赞：计数 -1；未取消时此句不更新，changes() 保持 0
+    env.DB.prepare(`UPDATE ${table} SET like_count = MAX(like_count - 1, 0) WHERE id = ? AND changes() = 1 AND ${validSql}`).bind(
+      targetId,
+      targetId,
+    ),
+    // 3) 原本未点赞（前两句 changes()=0）才插入；刚取消点赞时这里不会插入
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO likes (user_id, target_type, target_id, created_at)
+       SELECT ?, ?, ?, ? WHERE changes() = 0 AND ${validSql}`,
+    ).bind(userId, targetType, targetId, Date.now(), targetId),
+    // 4) 刚插入点赞：计数 +1
+    env.DB.prepare(`UPDATE ${table} SET like_count = like_count + 1 WHERE id = ? AND changes() = 1 AND ${validSql}`).bind(
+      targetId,
+      targetId,
+    ),
+    // 5) 同一次往返取回最新状态与计数
+    env.DB.prepare(
+      `SELECT like_count AS c, EXISTS (SELECT 1 FROM likes WHERE user_id = ? AND target_type = ? AND target_id = ?) AS liked
+       FROM ${table} WHERE id = ?`,
+    ).bind(userId, targetType, targetId, targetId),
+  ]);
 
-  if (liked) {
-    await env.DB.batch([
-      env.DB.prepare('DELETE FROM likes WHERE user_id = ? AND target_type = ? AND target_id = ?').bind(
-        userId,
-        targetType,
-        targetId,
-      ),
-      env.DB.prepare(`UPDATE ${table} SET like_count = MAX(like_count - 1, 0) WHERE id = ?`).bind(targetId),
-    ]);
-  } else {
-    await env.DB.batch([
-      env.DB.prepare('INSERT OR IGNORE INTO likes (user_id, target_type, target_id, created_at) VALUES (?, ?, ?, ?)').bind(
-        userId,
-        targetType,
-        targetId,
-        Date.now(),
-      ),
-      env.DB.prepare(`UPDATE ${table} SET like_count = like_count + 1 WHERE id = ?`).bind(targetId),
-    ]);
-  }
-
-  const row = await first<{ c: number }>(env, `SELECT like_count AS c FROM ${table} WHERE id = ?`, targetId);
-  return { liked: !liked, count: row?.c ?? 0 };
+  const row = results[4]?.results?.[0] as { c: number; liked: number } | undefined;
+  if (!row) return null;
+  return { liked: !!row.liked, count: row.c ?? 0 };
 }
 
 export async function toggleBookmark(env: Env, userId: string, topicId: number): Promise<{ bookmarked: boolean }> {
@@ -650,13 +658,11 @@ export async function sendMessage(
   const now = Date.now();
   const html = renderMarkdown(body);
   const preview = excerptOf(body).slice(0, 120);
-  const res = await env.DB.prepare(
-    `INSERT INTO messages (conversation_id, sender_id, body, body_html, created_at) VALUES (?, ?, ?, ?, ?)`,
-  )
-    .bind(conversationId, senderId, body, html, now)
-    .run();
-  const messageId = Number(res.meta.last_row_id);
-  await env.DB.batch([
+  // 消息写入与会话预览/未读数更新放在同一 batch（D1 单事务），避免只成功一半导致未读丢失
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO messages (conversation_id, sender_id, body, body_html, created_at) VALUES (?, ?, ?, ?, ?)`,
+    ).bind(conversationId, senderId, body, html, now),
     env.DB.prepare(
       `UPDATE conversations SET last_message_at = ?, last_message_preview = ?,
         a_unread = a_unread + (CASE WHEN user_a_id != ? THEN 1 ELSE 0 END),
@@ -664,7 +670,7 @@ export async function sendMessage(
        WHERE id = ?`,
     ).bind(now, preview, senderId, senderId, conversationId),
   ]);
-  return messageId;
+  return Number(results[0]?.meta?.last_row_id ?? 0);
 }
 
 /** 打开会话即已读：把对方发来的未读清零 */

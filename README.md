@@ -284,10 +284,10 @@ seed.sql                # 6 个初始板块
 
 `users` `oauth_accounts` `email_tokens` `categories` `topics` `posts` `likes` `bookmarks` `notifications` `reports` `conversations` `messages` `audit_logs` `settings` `rate_limits`
 
-- 内容软删除（`is_deleted`）供前台作者自删与审计；后台版务删除为**硬删除**，连同回复、点赞、收藏、通知一并清理并回收计数
+- 内容软删除（`is_deleted`）供前台作者自删与审计；后台版务删除为**硬删除**，连同回复、点赞（含回复点赞）、收藏、通知与举报一并清理并回收计数
 - `topics.reply_count / like_count / views` 与 `categories.*_count` 为冗余计数，写入时同批更新，保证列表查询零 JOIN 聚合
 - 用户名/邮箱通过 `lower()` 唯一索引实现大小写不敏感唯一
-- 私信会话每对用户仅一条（双方 id 字典序定列），未读计数分列维护
+- 私信会话每对用户仅一条（双方 id 字典序定列），未读计数分列维护；打开会话默认落在最新一页
 
 ## 运营相关
 

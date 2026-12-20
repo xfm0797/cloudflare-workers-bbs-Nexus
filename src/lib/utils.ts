@@ -153,6 +153,11 @@ export function slugify(input: string): string {
   return s.slice(0, 60) || 'topic';
 }
 
+/** 转义 LIKE 模式中的通配符，配合 `ESCAPE '\'` 使用，避免用户输入 `%` / `_` 扩大匹配范围 */
+export function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
+
 export function excerptOf(markdown: string, length = 180): string {
   const plain = markdown
     .replace(/```[\s\S]*?```/g, ' ')

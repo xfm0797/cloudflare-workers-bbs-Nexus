@@ -42,13 +42,14 @@ get('/messages/:id', async (ctx) => {
   const conv = await getConversation(ctx.env, id, ctx.user.id);
   if (!conv) return ctx.html(errorPage(ctx, 404, ctx.t('dm.notFound')), 404);
 
-  const page = Math.max(1, Number(ctx.query.get('page')) || 1);
-  // 简单分页：按 id 倒序取一页再正序展示
   const total = await ctx.env.DB.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND is_deleted = 0')
     .bind(id)
     .first<{ n: number }>();
   const totalPages = Math.max(1, Math.ceil((total?.n ?? 0) / PER_PAGE));
-  const current = Math.min(page, totalPages);
+  // 未指定 page（含发送后跳回）默认落在最新一页；显式传 page 再向前翻旧消息
+  const rawPage = ctx.query.get('page');
+  const requested = rawPage ? Number(rawPage) : NaN;
+  const current = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), totalPages) : totalPages;
   const offset = (current - 1) * PER_PAGE;
 
   const msgs = await ctx.env.DB.prepare(

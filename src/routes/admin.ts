@@ -11,7 +11,7 @@ import {
 import { adminAudit, adminCategories, adminOverview, adminReports, adminSettings, adminTopics, adminUsers } from '../views/admin';
 import { errorPage } from '../views/pages';
 import { isAdmin, isStaff } from '../lib/auth';
-import { parseIntParam } from '../lib/utils';
+import { escapeLike, parseIntParam } from '../lib/utils';
 import type { User } from '../lib/types';
 import type { Ctx } from '../types';
 
@@ -57,8 +57,11 @@ get('/admin/users', async (ctx) => {
   const page = parseIntParam(ctx.query.get('page'), 1);
   const perPage = 25;
 
-  const where = q ? 'WHERE username LIKE ? OR email LIKE ? OR display_name LIKE ?' : '';
-  const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
+  const where = q
+    ? "WHERE username LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\'"
+    : '';
+  const pattern = q ? `%${escapeLike(q)}%` : '';
+  const params = q ? [pattern, pattern, pattern] : [];
 
   const [rows, total] = await Promise.all([
     ctx.env.DB.prepare(`SELECT * FROM users ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
@@ -239,8 +242,8 @@ get('/admin/topics', async (ctx) => {
   const perPage = 25;
 
   if (tab === 'replies') {
-    const where = q ? 'WHERE p.is_deleted = 0 AND p.content LIKE ?' : 'WHERE p.is_deleted = 0';
-    const params = q ? [`%${q}%`] : [];
+    const where = q ? "WHERE p.is_deleted = 0 AND p.content LIKE ? ESCAPE '\\'" : 'WHERE p.is_deleted = 0';
+    const params = q ? [`%${escapeLike(q)}%`] : [];
     const [rows, total] = await Promise.all([
       ctx.env.DB.prepare(
         `SELECT p.id, p.topic_id, p.content, p.is_deleted, p.created_at,
@@ -270,8 +273,9 @@ get('/admin/topics', async (ctx) => {
   const params: unknown[] = [];
   if (statusSql) clauses.push(statusSql);
   if (q) {
-    clauses.push('(t.title LIKE ? OR t.excerpt LIKE ?)');
-    params.push(`%${q}%`, `%${q}%`);
+    const pattern = `%${escapeLike(q)}%`;
+    clauses.push("(t.title LIKE ? ESCAPE '\\' OR t.excerpt LIKE ? ESCAPE '\\')");
+    params.push(pattern, pattern);
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
 
@@ -318,12 +322,23 @@ post('/admin/topics/:id', async (ctx) => {
       .first<any>();
     if (!topic) return ctx.html(errorPage(ctx, 404), 404);
 
+    // 先清回复关联的点赞/举报/通知（子查询依赖 posts 行仍在），再删回复与主题本身
     await ctx.env.DB.batch([
+      ctx.env.DB.prepare(
+        "DELETE FROM likes WHERE target_type = 'post' AND target_id IN (SELECT id FROM posts WHERE topic_id = ?)",
+      ).bind(id),
+      ctx.env.DB.prepare(
+        `DELETE FROM reports
+         WHERE (target_type = 'topic' AND target_id = ?)
+            OR (target_type = 'post' AND target_id IN (SELECT id FROM posts WHERE topic_id = ?))`,
+      ).bind(id, id),
+      ctx.env.DB.prepare(
+        'DELETE FROM notifications WHERE topic_id = ? OR post_id IN (SELECT id FROM posts WHERE topic_id = ?)',
+      ).bind(id, id),
       ctx.env.DB.prepare('DELETE FROM posts WHERE topic_id = ?').bind(id),
       ctx.env.DB.prepare('DELETE FROM search_index WHERE topic_id = ? AND kind = \'topic\'').bind(id),
       ctx.env.DB.prepare('DELETE FROM likes WHERE target_type = \'topic\' AND target_id = ?').bind(id),
       ctx.env.DB.prepare('DELETE FROM bookmarks WHERE topic_id = ?').bind(id),
-      ctx.env.DB.prepare('DELETE FROM notifications WHERE topic_id = ?').bind(id),
       ctx.env.DB.prepare('UPDATE users SET topic_count = MAX(topic_count - 1, 0), post_count = MAX(post_count - 1, 0) WHERE id = ?').bind(topic.author_id),
       ctx.env.DB.prepare('UPDATE categories SET topic_count = MAX(topic_count - 1, 0), post_count = MAX(post_count - ? , 0) WHERE id = ?').bind(topic.reply_count + 1, topic.category_id),
       ctx.env.DB.prepare('DELETE FROM topics WHERE id = ?').bind(id),
@@ -356,9 +371,11 @@ post('/admin/posts/:id/delete', async (ctx) => {
   const target = await ctx.env.DB.prepare('SELECT id, topic_id, author_id FROM posts WHERE id = ?').bind(id).first<any>();
   if (!target) return ctx.html(errorPage(ctx, 404), 404);
 
-  // 硬删除回复：FTS 由 DELETE 触发器清理
+  // 硬删除回复：FTS 由 DELETE 触发器清理，同时清掉该回复的点赞/举报/通知
   await ctx.env.DB.batch([
     ctx.env.DB.prepare('DELETE FROM likes WHERE target_type = \'post\' AND target_id = ?').bind(id),
+    ctx.env.DB.prepare('DELETE FROM reports WHERE target_type = \'post\' AND target_id = ?').bind(id),
+    ctx.env.DB.prepare('DELETE FROM notifications WHERE post_id = ?').bind(id),
     ctx.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
     ctx.env.DB.prepare('UPDATE topics SET reply_count = MAX(reply_count - 1, 0) WHERE id = ?').bind(target.topic_id),
     ctx.env.DB.prepare('UPDATE users SET post_count = MAX(post_count - 1, 0) WHERE id = ?').bind(target.author_id),

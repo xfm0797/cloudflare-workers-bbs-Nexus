@@ -284,10 +284,10 @@ seed.sql                # 6 initial categories
 
 `users` `oauth_accounts` `email_tokens` `categories` `topics` `posts` `likes` `bookmarks` `notifications` `reports` `conversations` `messages` `audit_logs` `settings` `rate_limits`
 
-- Content uses soft delete (`is_deleted`) for author self-deletion and audit; admin moderation deletes are **hard deletes** that clean up replies, likes, bookmarks, notifications and reclaim counters
+- Content uses soft delete (`is_deleted`) for author self-deletion and audit; admin moderation deletes are **hard deletes** that clean up replies, likes (including reply likes), bookmarks, notifications and reports, and reclaim counters
 - `topics.reply_count / like_count / views` and `categories.*_count` are denormalized counters updated in the same batch as writes — list queries need zero JOIN aggregation
 - Usernames/emails are case-insensitively unique via `lower()` unique indexes
-- Each user pair has exactly one DM conversation (columns ordered by id lexicographically) with per-side unread counters
+- Each user pair has exactly one DM conversation (columns ordered by id lexicographically) with per-side unread counters; opening a conversation lands on the latest page
 
 ## Operations
 
