@@ -9,6 +9,7 @@ import {
 } from '../lib/db';
 import { buildSidebar } from '../views/layout';
 import { aboutPage, categoriesPage, categoryPage, errorPage, homePage, searchPage } from '../views/pages';
+import { privacyPage, termsPage } from '../views/legal';
 import { parseIntParam } from '../lib/utils';
 import { renderMarkdown } from '../lib/markdown';
 import { searchTopics } from '../lib/search';
@@ -114,3 +115,8 @@ A lightweight community running on **Cloudflare Workers + D1**:
 
   return ctx.html(aboutPage(ctx, renderMarkdown(ctx.locale === 'zh-CN' ? zh : en)));
 });
+
+// 公开法律页面：Google OAuth 品牌验证要求首页说明用途，并提供同域的隐私政策与服务条款链接。
+// 这两个页面不查库、公开可访问，供用户与审核爬虫直接阅读。
+get('/privacy', (ctx) => ctx.html(privacyPage(ctx)));
+get('/terms', (ctx) => ctx.html(termsPage(ctx)));

@@ -1,0 +1,100 @@
+# Google OAuth 应用验证材料清单
+
+> 项目：`nbnsoul` · 应用：`Nexus Forum`（Web 应用）· 域名：`forum.lovou.pw`
+> 整理日期：2026-12-20
+
+## 结论先行：只需「品牌验证」，不需要敏感范围审核
+
+本站只请求 `openid` / `email` / `profile` 三个**非敏感范围**（Google 登录必需），因此：
+
+- ❌ 不需要演示视频
+- ❌ 不需要敏感/受限范围理由论证
+- ❌ 不需要 CASA 安全评估
+- ✅ 只需通过**品牌验证**（自动审核通常几分钟，人工 2–3 个工作日）
+
+品牌验证通过后，Google 登录即可对任意 Google 账号开放，不再有"未验证应用"警告和 100 用户上限。
+
+---
+
+## 一、Branding（品牌）页面 —— 已配置完成 ✅
+
+| 字段 | 值 | 状态 |
+|---|---|---|
+| 应用名称 | `Nexus Forum` | 已填 |
+| 用户支持邮箱 | `lovouster@gmail.com` | 已填 |
+| 开发者联系邮箱 | `lovouster@gmail.com` | 已填 |
+| 应用首页 | `https://forum.lovou.pw/` | 已填 |
+| 隐私政策 | `https://forum.lovou.pw/privacy` | 已填 |
+| 服务条款 | `https://forum.lovou.pw/terms` | 已填 |
+| 已获授权网域 | `lovou.pw` | 已填（forum 为其子域，覆盖） |
+| 应用徽标 | 待上传 | ⚠️ 见下方 |
+
+### ⚠️ 待办 1：上传应用徽标
+- 要求：正方形 120×120，JPG/PNG/BMP，≤1MB，能唯一标识你的品牌
+- 在 Branding 页"应用徽标"处点"浏览"上传
+- **注意**：上传徽标或修改名称后，automatic 验证若无法自动判定会转人工审核（2–3 工作日）
+
+### ⚠️ 待办 2：验证域名所有权（Google Search Console）
+- 打开 https://search.google.com/search-console/welcome
+- 用与本项目关联、且有 Owner/Editor 权限的 Google 账号，验证 `lovou.pw` 域名所有权（DNS TXT 记录方式最稳）
+- 未验证域名是品牌验证被拒的高频原因
+
+---
+
+## 二、主页 / 隐私政策 / 服务条款 —— 已上线 ✅
+
+| 页面 | URL | 状态 |
+|---|---|---|
+| 首页（说明用途） | https://forum.lovou.pw/ | 200，公开可访问 |
+| 关于 | https://forum.lovou.pw/about | 200 |
+| 隐私政策 | https://forum.lovou.pw/privacy | 200 |
+| 服务条款 | https://forum.lovou.pw/terms | 200 |
+
+- 三页均在 `forum.lovou.pw`（已授权网域 `lovou.pw` 的子域），同域、公开、无需登录
+- 页脚已加入"关于 / 隐私政策 / 服务条款"链接
+- 隐私政策依据真实数据链路撰写：披露了从 Google 收集的 `sub`/`email`/`email_verified`/`name`/`picture`，用途仅限登录与资料填充，声明不出售/不共享、符合有限使用原则，并给出数据删除联系方式
+- botguard 已对 `/`、`/privacy`、`/terms`、`/about` 放行所有 UA，避免审核爬虫被拦
+
+---
+
+## 三、品牌名一致性 —— 已解决 ✅（方案 B）
+
+Google 会核对**首页可见文本中的应用名称**是否与 OAuth 应用名逐字一致。已采用方案 B，把站点显示名统一为 `Nexus Forum`：
+
+- OAuth 应用名：`Nexus Forum`
+- 站点显示名：`Nexus Forum` ✅（逐字一致）
+
+具体改动并已重新部署：
+- `wrangler.toml`：`SITE_NAME = "Nexus Forum"`
+- 线上数据库：`settings.site_name = 'Nexus Forum'`（该值优先于环境变量，是关键）
+
+线上验证结果：首页 `<title>`、`og:site_name`、`.brand-name`、隐私政策页标题均已显示 `Nexus Forum`。
+
+---
+
+## 四、Audience（受众群体）
+
+- 用户类型：**外部（External）** ✅（创建时已选）
+- 发布状态：当前为**测试（Testing）**
+- 测试用户：由于只请求 `openid`/`email`/`profile` 基本身份范围，**任何 Google 账号都可直接授权**，无需加入测试用户白名单（会看到"应用正在测试中"的警告）
+
+---
+
+## 五、提交验证的操作步骤
+
+1. 完成上述待办：上传徽标、Search Console 验证域名（品牌名已统一为 `Nexus Forum`，无需再处理）
+2. 进入 **Google Auth Platform → 品牌（Branding）**
+3. 点击 **验证品牌信息**：自动审核通常几分钟出结果；失败可看具体问题，修复后重试或申请人工审核
+4. 通过后状态变为 **可发布 → 点击"发布品牌信息"**
+5. 由于无敏感/受限范围，无需再提交数据访问验证
+6. 审核期间如修改应用名/徽标/范围，需重新提交验证
+
+---
+
+## 六、官方参考
+
+- 提交品牌验证：https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification
+- OAuth 应用状态概览：https://developers.google.cn/identity/protocols/oauth2/production-readiness/overview
+- App Privacy Policy 常见问题：https://support.google.com/cloud/answer/13806988
+- App Identity & Branding：https://support.google.com/cloud/answer/13804963
+- 验证类型与时长：https://support.google.com/cloud/answer/13463817

@@ -65,6 +65,13 @@ export function inspectRequest(req: Request, env: Env): GuardDecision {
     return { blocked: false, trustedBot: true };
   }
 
+  // OAuth 审核 / 搜索引擎抓取必需的公开页面：对所有 UA 放行。
+  // Google 品牌验证会用爬虫抓取首页、隐私政策、服务条款来核对品牌信息与政策链接；
+  // 若被本网关拦截会直接导致审核失败。这些页面公开且不含敏感操作，放行风险低。
+  if (path === '/' || path === '/privacy' || path === '/terms' || path === '/about') {
+    return { blocked: false, trustedBot: true };
+  }
+
   const ua = (req.headers.get('user-agent') || '').trim();
   if (!ua) return { blocked: true, reason: 'no-ua' };
 

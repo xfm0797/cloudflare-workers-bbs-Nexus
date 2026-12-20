@@ -20,7 +20,7 @@ database_id = "4e6b0d5e-ddc9-47ff-a560-9f4dfec19354"
 migrations_dir = "migrations"
 
 [vars]
-SITE_NAME = "Nexus"
+SITE_NAME = "Nexus Forum"
 SITE_TAGLINE = "轻量 · 开放 · 属于你的社区"
 ALLOW_REGISTRATION = "true"
 # PBKDF2 迭代次数。免费版 Workers CPU 上限较低时可下调到 50000

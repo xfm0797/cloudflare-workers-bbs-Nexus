@@ -154,9 +154,11 @@ export function footer(ctx: Ctx): string {
     </div>
     <div class="footer-col">
       <h4>${e(ctx.t('footer.links'))}</h4>
+      <a class="footer-link" href="/about">${e(ctx.t('footer.about'))}</a>
+      <a class="footer-link" href="/privacy">${e(ctx.t('footer.privacy'))}</a>
+      <a class="footer-link" href="/terms">${e(ctx.t('footer.terms'))}</a>
       <a class="footer-link" href="/feed.xml">${icon('link', 14)}${e(ctx.t('footer.rss'))}</a>
       <a class="footer-link" href="/sitemap.xml">Sitemap</a>
-      <a class="footer-link" href="/about">${e(ctx.t('footer.about'))}</a>
     </div>
     <div class="footer-col">
       <h4>${e(ctx.t('footer.language'))}</h4>

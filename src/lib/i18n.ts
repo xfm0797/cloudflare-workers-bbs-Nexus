@@ -413,6 +413,8 @@ const zh: Record<string, string> = {
 
   'footer.about': '关于',
   'footer.rules': '社区准则',
+  'footer.privacy': '隐私政策',
+  'footer.terms': '服务条款',
   'footer.rss': 'RSS 订阅',
   'footer.powered': '由 Cloudflare Workers + D1 驱动',
   'footer.developer': '开发者',
@@ -859,6 +861,8 @@ const en: Record<string, string> = {
 
   'footer.about': 'About',
   'footer.rules': 'Guidelines',
+  'footer.privacy': 'Privacy Policy',
+  'footer.terms': 'Terms of Service',
   'footer.rss': 'RSS',
   'footer.powered': 'Powered by Cloudflare Workers + D1',
   'footer.developer': 'Developer',
