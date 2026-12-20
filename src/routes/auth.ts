@@ -11,7 +11,7 @@ import {
   normalizeUsername,
   passwordIterations,
 } from '../lib/auth';
-import { countUsers, createTopic, getUserByUsername, getUserById, hasUsers } from '../lib/db';
+import { createTopic, getUserByUsername, getUserById, hasUsers } from '../lib/db';
 import { getProvider } from '../lib/oauth';
 import { issueVerification } from '../lib/emailverify';
 import { authPage, errorPage } from '../views/pages';
@@ -129,8 +129,6 @@ post('/register', async (ctx) => {
   const taken = await ctx.env.DB.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
   if (taken) return fail(ctx.t('auth.emailTaken'));
 
-  const total = await countUsers(ctx.env);
-  const isFirst = total === 0;
   const now = Date.now();
   const id = crypto.randomUUID();
   const hash = await hashPassword(password, passwordIterations(ctx.env));
@@ -138,9 +136,9 @@ post('/register', async (ctx) => {
   try {
     await ctx.env.DB.prepare(
       `INSERT INTO users (id, username, email, password_hash, display_name, role, email_verified, locale, last_seen_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM users) THEN 'member' ELSE 'admin' END, 0, ?, ?, ?`,
     )
-      .bind(id, username, email, hash, username, isFirst ? 'admin' : 'member', ctx.locale, now, now)
+      .bind(id, username, email, hash, username, ctx.locale, now, now)
       .run();
   } catch {
     return fail(ctx.t('auth.usernameTaken'));
@@ -195,12 +193,14 @@ post('/setup', async (ctx) => {
   const id = crypto.randomUUID();
   const hash = await hashPassword(password, passwordIterations(ctx.env));
 
-  await ctx.env.DB.prepare(
+  // 首个管理员由单条 INSERT 原子判定：并发请求里只有一个能写入 role='admin'，其余返回 0 行并回登录页
+  const created = await ctx.env.DB.prepare(
     `INSERT INTO users (id, username, email, password_hash, display_name, role, email_verified, locale, last_seen_at, created_at)
-     VALUES (?, ?, ?, ?, ?, 'admin', 1, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, 'admin', 1, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`,
   )
     .bind(id, username, email, hash, username, ctx.locale, now, now)
     .run();
+  if (!created.meta.changes) return ctx.redirect('/login');
 
   // 欢迎主题
   const category = await ctx.env.DB.prepare('SELECT id FROM categories ORDER BY position ASC LIMIT 1').first<{ id: number }>();
@@ -332,14 +332,13 @@ get('/auth/:provider/callback', async (ctx) => {
   }
 
   if (!userId) {
-    const total = await countUsers(ctx.env);
     const base = normalizeUsername(profile.username || profile.name);
     const username = await uniqueUsername(ctx.env, base);
     const id = crypto.randomUUID();
     const now = Date.now();
     await ctx.env.DB.prepare(
       `INSERT INTO users (id, username, email, display_name, avatar_url, role, email_verified, last_seen_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM users) THEN 'member' ELSE 'admin' END, ?, ?, ?`,
     )
       .bind(
         id,
@@ -347,7 +346,6 @@ get('/auth/:provider/callback', async (ctx) => {
         profile.email && profile.emailVerified ? profile.email.toLowerCase() : null,
         profile.name || username,
         profile.avatar || null,
-        total === 0 ? 'admin' : 'member',
         profile.emailVerified ? 1 : 0,
         now,
         now,
