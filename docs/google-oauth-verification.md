@@ -27,17 +27,18 @@
 | 隐私政策 | `https://forum.lovou.pw/privacy` | 已填 |
 | 服务条款 | `https://forum.lovou.pw/terms` | 已填 |
 | 已获授权网域 | `lovou.pw` | 已填（forum 为其子域，覆盖） |
-| 应用徽标 | 待上传 | ⚠️ 见下方 |
+| 应用徽标 | 已上传（透明底 120×120） | ✅ |
 
-### ⚠️ 待办 1：上传应用徽标
-- 要求：正方形 120×120，JPG/PNG/BMP，≤1MB，能唯一标识你的品牌
-- 在 Branding 页"应用徽标"处点"浏览"上传
-- **注意**：上传徽标或修改名称后，automatic 验证若无法自动判定会转人工审核（2–3 工作日）
+### ✅ 已完成 1：上传应用徽标
+- 已在 Branding 页"应用徽标"处上传 `docs/nexus-forum-logo-120x120.png`（透明底、120×120、PNG、3.6KB）
+- 显示效果：紫色圆角方块 + 白色对话气泡，与网站 favicon 一致
+- 已重载页面确认徽标已持久化
 
-### ⚠️ 待办 2：验证域名所有权（Google Search Console）
-- 打开 https://search.google.com/search-console/welcome
-- 用与本项目关联、且有 Owner/Editor 权限的 Google 账号，验证 `lovou.pw` 域名所有权（DNS TXT 记录方式最稳）
-- 未验证域名是品牌验证被拒的高频原因
+### ✅ 已完成 2：域名所有权验证（Google Search Console）
+- 在 Search Console 以"网域"资源类型添加 `lovou.pw`
+- DNS（Cloudflare 托管）中已存在 TXT 记录：`google-site-verification=mKjeQaK2X3JMynBmympYrzmNH7yQGZBJOnM2z3_xLIc`
+- Search Console 显示**"已自动完成所有权验证"**（验证方法：域名提供商），资源页可正常访问
+- 注意：不要删除该 TXT 记录，否则验证状态会失效
 
 ---
 
@@ -82,7 +83,7 @@ Google 会核对**首页可见文本中的应用名称**是否与 OAuth 应用�
 
 ## 五、提交验证的操作步骤
 
-1. 完成上述待办：上传徽标、Search Console 验证域名（品牌名已统一为 `Nexus Forum`，无需再处理）
+1. 前置项已全部完成：徽标已上传、域名所有权已在 Search Console 验证、品牌名已统一为 `Nexus Forum`
 2. 进入 **Google Auth Platform → 品牌（Branding）**
 3. 点击 **验证品牌信息**：自动审核通常几分钟出结果；失败可看具体问题，修复后重试或申请人工审核
 4. 通过后状态变为 **可发布 → 点击"发布品牌信息"**
