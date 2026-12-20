@@ -313,7 +313,18 @@ export async function toggleLike(
   userId: string,
   targetType: 'topic' | 'post',
   targetId: number,
-): Promise<{ liked: boolean; count: number }> {
+): Promise<{ liked: boolean; count: number } | null> {
+  const table = targetType === 'topic' ? 'topics' : 'posts';
+  // 先确认目标存在且未删除：避免对任意 id 写入垃圾点赞记录或更新 0 行
+  const target = targetType === 'topic'
+    ? await first<{ id: number }>(env, 'SELECT id FROM topics WHERE id = ? AND is_deleted = 0', targetId)
+    : await first<{ id: number }>(
+        env,
+        'SELECT p.id FROM posts p JOIN topics t ON t.id = p.topic_id WHERE p.id = ? AND p.is_deleted = 0 AND t.is_deleted = 0',
+        targetId,
+      );
+  if (!target) return null;
+
   const existing = await first<{ n: number }>(
     env,
     'SELECT COUNT(*) AS n FROM likes WHERE user_id = ? AND target_type = ? AND target_id = ?',
@@ -322,7 +333,6 @@ export async function toggleLike(
     targetId,
   );
   const liked = (existing?.n ?? 0) > 0;
-  const table = targetType === 'topic' ? 'topics' : 'posts';
 
   if (liked) {
     await env.DB.batch([

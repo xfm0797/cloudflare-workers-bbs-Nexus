@@ -22,6 +22,7 @@ post('/api/like', async (ctx) => {
   }
 
   const result = await toggleLike(ctx.env, ctx.user.id, type, id);
+  if (!result) return ctx.json({ ok: false, error: 'not_found' }, 404);
   if (wantsJson(ctx)) return ctx.json({ ok: true, ...result });
 
   const back = ctx.req.headers.get('referer') || '/';
