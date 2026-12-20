@@ -15,15 +15,10 @@ import { countUsers, createTopic, getUserByUsername, getUserById, hasUsers } fro
 import { getProvider } from '../lib/oauth';
 import { issueVerification } from '../lib/emailverify';
 import { authPage, errorPage } from '../views/pages';
-import { randomToken, serializeCookie } from '../lib/utils';
+import { randomToken, safeRedirect, serializeCookie } from '../lib/utils';
 import type { User } from '../lib/types';
 
 const OAUTH_COOKIE = 'bbs_oauth';
-
-function safeNext(raw: string | null | undefined): string {
-  if (!raw) return '/';
-  return raw.startsWith('/') && !raw.startsWith('//') ? raw.slice(0, 200) : '/';
-}
 
 function registrationOpen(ctx: { settings: Record<string, string>; env: { ALLOW_REGISTRATION?: string } }): boolean {
   if (ctx.settings.allow_registration === 'false') return false;
@@ -64,13 +59,13 @@ function withFlash(path: string, key: string, type: 'ok' | 'error' = 'ok'): stri
 get('/login', async (ctx) => {
   if (ctx.user) return ctx.redirect('/');
   if (!(await hasUsers(ctx.env))) return ctx.redirect('/setup');
-  return ctx.html(authPage(ctx, { mode: 'login', next: safeNext(ctx.query.get('next')), allowRegistration: registrationOpen(ctx) }));
+  return ctx.html(authPage(ctx, { mode: 'login', next: safeRedirect(ctx.query.get('next')), allowRegistration: registrationOpen(ctx) }));
 });
 
 post('/login', async (ctx) => {
   const email = String(ctx.form?.get('email') || '').trim().toLowerCase();
   const password = String(ctx.form?.get('password') || '');
-  const next = safeNext(String(ctx.form?.get('next') || '/'));
+  const next = safeRedirect(String(ctx.form?.get('next') || '/'));
 
   const user = email
     ? await ctx.env.DB.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(email).first<User>()
@@ -111,7 +106,7 @@ get('/register', async (ctx) => {
       403,
     );
   }
-  return ctx.html(authPage(ctx, { mode: 'register', next: safeNext(ctx.query.get('next')), allowRegistration: true }));
+  return ctx.html(authPage(ctx, { mode: 'register', next: safeRedirect(ctx.query.get('next')), allowRegistration: true }));
 });
 
 post('/register', async (ctx) => {
@@ -120,7 +115,7 @@ post('/register', async (ctx) => {
   const email = String(ctx.form?.get('email') || '').trim().toLowerCase();
   const password = String(ctx.form?.get('password') || '');
   const password2 = String(ctx.form?.get('password2') || '');
-  const next = safeNext(String(ctx.form?.get('next') || '/'));
+  const next = safeRedirect(String(ctx.form?.get('next') || '/'));
 
   const fail = (msg: string) =>
     ctx.html(authPage(ctx, { mode: 'register', error: msg, next, values: { username, email }, allowRegistration: true }), 400);
@@ -247,7 +242,7 @@ get('/auth/:provider', async (ctx) => {
   if (!provider) {
     return ctx.html(errorPage(ctx, 404, ctx.t('auth.oauthNotConfigured')), 404);
   }
-  const next = safeNext(ctx.query.get('next'));
+  const next = safeRedirect(ctx.query.get('next'));
   const link = ctx.query.get('link') === '1' && !!ctx.user;
   const state = await createState(ctx.env.SESSION_SECRET, provider.id, next, link);
   const url = await provider.authorizeUrl(ctx.env, callbackUrl(ctx, provider.id), state);
@@ -374,5 +369,5 @@ get('/auth/:provider/callback', async (ctx) => {
 
   await ctx.env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').bind(Date.now(), user.id).run();
   const session = await createSessionCookie(user, ctx.env.SESSION_SECRET);
-  return done(safeNext(state.r), session);
+  return done(safeRedirect(state.r), session);
 });

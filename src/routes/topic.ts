@@ -15,7 +15,7 @@ import {
 import { isMuted } from '../lib/db';
 import { buildSidebar } from '../views/layout';
 import { composePage, errorPage, topicPage } from '../views/pages';
-import { parseIntParam } from '../lib/utils';
+import { parseIntParam, safeRedirect } from '../lib/utils';
 import { isStaff } from '../lib/auth';
 import { needsEmailVerification } from '../lib/emailverify';
 
@@ -229,7 +229,7 @@ post('/moderate/topic/:id', async (ctx) => {
   }
 
   const back = String(ctx.form?.get('back') || '');
-  return ctx.redirect(back.startsWith('/') ? back : `/t/${id}`);
+  return ctx.redirect(safeRedirect(back, `/t/${id}`));
 });
 
 post('/moderate/post/:id', async (ctx) => {

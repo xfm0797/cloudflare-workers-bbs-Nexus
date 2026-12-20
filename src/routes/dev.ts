@@ -1,7 +1,7 @@
 import { get } from '../router';
 import { createSessionCookie, signToken } from '../lib/auth';
 import { getUserByUsername } from '../lib/db';
-import { escapeHtml } from '../lib/utils';
+import { escapeHtml, safeRedirect } from '../lib/utils';
 
 /**
  * 仅限本地开发的辅助路由（.dev.vars 中设置 DEV_LOGIN=1 才生效，线上为 404）：
@@ -15,7 +15,7 @@ get('/dev/login/:username', async (ctx) => {
   if (!user) return ctx.html('user not found', 404);
 
   const secure = ctx.url.protocol === 'https:';
-  const next = (ctx.query.get('next') || '/').startsWith('/') ? ctx.query.get('next') || '/' : '/';
+  const next = safeRedirect(ctx.query.get('next'));
 
   if (ctx.query.get('js') === '1') {
     const now = Math.floor(Date.now() / 1000);
@@ -24,9 +24,9 @@ get('/dev/login/:username', async (ctx) => {
       ctx.env.SESSION_SECRET,
     );
     const safeToken = escapeHtml(token);
-    const safeNext = escapeHtml(next);
+    const jsNext = JSON.stringify(next).replace(/</g, '\\u003c');
     return ctx.html(
-      `<!doctype html><meta charset="utf-8"><script>document.cookie='bbs_sess='+encodeURIComponent('${safeToken}')+';path=/';location.replace('${safeNext}');</script>`,
+      `<!doctype html><meta charset="utf-8"><script>document.cookie='bbs_sess='+encodeURIComponent('${safeToken}')+';path=/';location.replace(${jsNext});</script>`,
     );
   }
 

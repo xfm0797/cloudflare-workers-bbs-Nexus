@@ -164,6 +164,25 @@ export function excerptOf(markdown: string, length = 180): string {
   return plain.length > length ? plain.slice(0, length) + '…' : plain;
 }
 
+/**
+ * 校验站内跳转路径，防止开放重定向：
+ * - 必须以单个 `/` 开头（排除 `//host` 协议相对地址和完整 URL）
+ * - 拒绝反斜杠与控制字符（浏览器会把 `\` 当作 `/`，`/\evil.com` 会被解析成外站）
+ * - 再用 URL 解析兜底，确保解析后仍为同源路径
+ */
+export function safeRedirect(raw: string | null | undefined, fallback = '/', maxLength = 200): string {
+  if (!raw || typeof raw !== 'string') return fallback;
+  if (/[\u0000-\u001f\u007f\\]/.test(raw)) return fallback;
+  if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
+  try {
+    const base = 'https://internal.invalid';
+    if (new URL(raw, base).origin !== base) return fallback;
+  } catch {
+    return fallback;
+  }
+  return raw.slice(0, maxLength);
+}
+
 export function parseIntParam(value: string | null, fallback = 1): number {
   const n = Number.parseInt(value || '', 10);
   return Number.isFinite(n) && n > 0 ? n : fallback;

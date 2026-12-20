@@ -12,6 +12,7 @@ import {
   rateLimit,
   clusterRateLimit,
   redirectResponse,
+  safeRedirect,
   serializeCookie,
   uuid,
 } from './lib/utils';
@@ -194,8 +195,7 @@ export default {
       // 语言切换（必须在路由分发之前处理，否则会被 404 拦截）
       if (path.startsWith('/lang/') && method === 'GET') {
         const code = path.slice('/lang/'.length);
-        const next = url.searchParams.get('next') || '/';
-        const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/';
+        const safeNext = safeRedirect(url.searchParams.get('next'));
         return redirectResponse(safeNext, [
           serializeCookie('bbs_lang', isLocale(code) ? code : 'zh-CN', {
             maxAge: 60 * 60 * 24 * 365,

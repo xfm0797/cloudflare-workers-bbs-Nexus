@@ -2,7 +2,7 @@ import { get, post } from '../router';
 import { toggleBookmark, toggleLike, getTopic } from '../lib/db';
 import { renderMarkdown } from '../lib/markdown';
 import { imgbedConfig, uploadToImgbed } from '../lib/imgbed';
-import { clusterRateLimit, rateLimit } from '../lib/utils';
+import { clusterRateLimit, rateLimit, safeRedirect } from '../lib/utils';
 import { errorPage } from '../views/pages';
 
 function wantsJson(ctx: { req: Request }): boolean {
@@ -118,7 +118,7 @@ post('/api/report', async (ctx) => {
       .run();
   }
 
-  return ctx.redirect(back.startsWith('/') ? back : '/', 'report.success');
+  return ctx.redirect(safeRedirect(back, '/'), 'report.success');
 });
 
 get('/api/topic/:id', async (ctx) => {
