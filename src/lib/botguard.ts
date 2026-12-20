@@ -17,6 +17,9 @@ const AI_AND_SEO_CRAWLERS =
 const SEARCH_ENGINES =
   /(Googlebot|Google-InspectionTool|Storebot-Google|Bingbot|BingPreview|Baiduspider|YandexBot|DuckDuckBot|Sogou (web|inst|spider)|360Spider|HaosouSpider|Applebot|NaverBot|Yeti)/i;
 
+/** Google 品牌 / 站点审核爬虫：仅用于核对公开页面信息（品牌验证已通过，不再对任意 UA 开放） */
+const REVIEW_CRAWLERS = /(Google-(?:Site-|Cloud-|OAuth-)?Verification|APIs-Explorer)/i;
+
 /** 社交平台链接预览：放行（分享卡片依赖它） */
 const SOCIAL_PREVIEW =
   /(Twitterbot|facebookexternalhit|TelegramBot|Discordbot|Slackbot|LinkedInBot|WhatsApp|Pinterestbot|redditbot|Mastodon|Embedly|SkypeUriPreview)/i;
@@ -65,18 +68,11 @@ export function inspectRequest(req: Request, env: Env): GuardDecision {
     return { blocked: false, trustedBot: true };
   }
 
-  // OAuth 审核 / 搜索引擎抓取必需的公开页面：对所有 UA 放行。
-  // Google 品牌验证会用爬虫抓取首页、隐私政策、服务条款来核对品牌信息与政策链接；
-  // 若被本网关拦截会直接导致审核失败。这些页面公开且不含敏感操作，放行风险低。
-  if (path === '/' || path === '/privacy' || path === '/terms' || path === '/about') {
-    return { blocked: false, trustedBot: true };
-  }
-
   const ua = (req.headers.get('user-agent') || '').trim();
   if (!ua) return { blocked: true, reason: 'no-ua' };
 
-  if (SEARCH_ENGINES.test(ua)) {
-    // 搜索引擎不得进入后台 / API / 搜索页（防止被当成内容抓取入口）
+  if (SEARCH_ENGINES.test(ua) || REVIEW_CRAWLERS.test(ua)) {
+    // 搜索引擎 / 审核爬虫不得进入后台 / API / 搜索页（防止被当成内容抓取入口）
     if (path.startsWith('/admin') || path.startsWith('/api/') || path.startsWith('/search')) {
       return { blocked: true, reason: 'search-bot-offlimits' };
     }

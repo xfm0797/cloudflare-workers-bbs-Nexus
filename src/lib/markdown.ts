@@ -8,7 +8,16 @@ import { escapeHtml } from './utils';
 
 function safeUrl(raw: string): string {
   const url = raw.replace(/&amp;/g, '&').replace(/[\s"'<>`]/g, '');
-  if (/^https?:\/\//i.test(url) || url.startsWith('/')) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  // 站内路径必须以单个 `/` 开头：拒绝 `//evil.com` 协议相对地址、反斜杠（浏览器按 `/` 解析）与控制字符
+  if (url.startsWith('/') && !url.startsWith('//') && !/[\u0000-\u001f\u007f\\]/.test(url)) {
+    try {
+      const base = 'https://internal.invalid';
+      if (new URL(url, base).origin === base) return url;
+    } catch {
+      /* 非法 URL 回退到 # */
+    }
+  }
   return '#';
 }
 

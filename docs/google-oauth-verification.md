@@ -56,7 +56,7 @@
 - 三页均在 `forum.lovou.pw`（已授权网域 `lovou.pw` 的子域），同域、公开、无需登录
 - 页脚已加入"关于 / 隐私政策 / 服务条款"链接
 - 隐私政策依据真实数据链路撰写：披露了从 Google 收集的 `sub`/`email`/`email_verified`/`name`/`picture`，用途仅限登录与资料填充，声明不出售/不共享、符合有限使用原则，并给出数据删除联系方式
-- botguard 已对 `/`、`/privacy`、`/terms`、`/about` 放行所有 UA，避免审核爬虫被拦
+- botguard 对 `/`、`/privacy`、`/terms`、`/about` 仅放行搜索引擎与 Google 审核爬虫 UA（Googlebot / Google-*-Verification / APIs-Explorer），其他爬虫、脚本客户端与空 UA 一律按常规规则拦截（品牌验证已通过）
 
 ---
 

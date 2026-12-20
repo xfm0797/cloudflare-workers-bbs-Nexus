@@ -312,7 +312,7 @@ seed.sql                # 6 个初始板块
 | 脚本客户端（curl、python-requests、Go-http-client、Scrapy、HeadlessChrome、sqlmap、nuclei…） | 直接 403 |
 | 空 User-Agent | 直接 403 |
 | 漏洞扫描路径（`/wp-login.php`、`/.env`、`/.git`、`/phpmyadmin`、`/actuator`…） | 直接 403 |
-| 搜索引擎（Googlebot、Bingbot、Baiduspider、YandexBot…） | 放行，但禁止访问 `/admin`、`/api/`、`/search` |
+| 搜索引擎（Googlebot、Bingbot、Baiduspider、YandexBot…）与 Google 审核爬虫（Google-*-Verification、APIs-Explorer） | 放行，但禁止访问 `/admin`、`/api/`、`/search` |
 | 社交预览（Twitterbot、TelegramBot、Discordbot、facebookexternalhit…） | 放行，分享卡片需要 |
 
 同一层还有按 IP 的请求限流，用 **Workers 原生 Rate Limiting binding**（`wrangler.toml` 的 `[[ratelimits]]`，计数不经过 D1、不额外花 Worker 调用），超限返回 `429` + `Retry-After`：

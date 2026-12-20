@@ -312,7 +312,7 @@ Requests pass `guardRequest()` before routing and database access; a hit returns
 | Script clients (curl, python-requests, Go-http-client, Scrapy, HeadlessChrome, sqlmap, nuclei…) | 403 |
 | Empty User-Agent | 403 |
 | Vulnerability-scan paths (`/wp-login.php`, `/.env`, `/.git`, `/phpmyadmin`, `/actuator`…) | 403 |
-| Search engines (Googlebot, Bingbot, Baiduspider, YandexBot…) | Allowed, but blocked from `/admin`, `/api/`, `/search` |
+| Search engines (Googlebot, Bingbot, Baiduspider, YandexBot…) and Google review crawlers (Google-*-Verification, APIs-Explorer) | Allowed, but blocked from `/admin`, `/api/`, `/search` |
 | Social previews (Twitterbot, TelegramBot, Discordbot, facebookexternalhit…) | Allowed (needed for share cards) |
 
 The same layer rate-limits per IP via the **native Workers Rate Limiting binding** (`[[ratelimits]]` in `wrangler.toml`; counters bypass D1 and cost no extra invocations), returning `429` + `Retry-After`:
