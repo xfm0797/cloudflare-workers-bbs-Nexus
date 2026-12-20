@@ -2,7 +2,7 @@ import type { Env } from './env';
 import type { Ctx } from './types';
 import { detectLocale, translator, isLocale } from './lib/i18n';
 import { loadUser, readSession, timingSafeEqual } from './lib/auth';
-import { getSettings, unreadNotifications, unreadConversations, touchUser } from './lib/db';
+import { getSettings, incrementViews, touchUser } from './lib/db';
 import {
   clientIp,
   getCookie,
@@ -19,6 +19,7 @@ import {
 import { dispatch } from './router';
 import { guardRequest, tooManyRequests } from './lib/botguard';
 import { durableRateLimit } from './lib/ratelimit';
+import { hydrateCachedPage, pageCacheLookup, readCachedPage, storeCachedPage } from './lib/pagecache';
 import { errorPage } from './views/pages';
 
 // 路由注册（副作用导入）
@@ -99,8 +100,8 @@ async function buildContext(req: Request, env: Env, exec: ExecutionContext, para
     if (text && text !== flashKey) flash = { type: flashType, text };
   }
 
-  const unread = user ? await unreadNotifications(env, user.id) : 0;
-  const unreadDm = user ? await unreadConversations(env, user.id) : 0;
+  const unread = user?.unread_notifications ?? 0;
+  const unreadDm = user?.unread_dm ?? 0;
 
   const ctx: Ctx = {
     req,
@@ -244,6 +245,17 @@ export default {
         }
       }
 
+      // 匿名公开页缓存：放在限流与路由匹配之后、上下文/数据库查询之前；登录态请求不命中缓存
+      const pageLookup = path !== '/search' && !path.startsWith('/api/') ? pageCacheLookup(req, url, path) : null;
+      if (pageLookup) {
+        const cachedHtml = await readCachedPage(pageLookup);
+        if (cachedHtml) {
+          const tid = /^\/t\/(\d+)$/.exec(path)?.[1];
+          if (tid) exec.waitUntil(incrementViews(env, Number(tid)).catch(() => undefined));
+          return withSecurityHeaders(hydrateCachedPage(req, url, cachedHtml));
+        }
+      }
+
       const ctx = await buildContext(req, env, exec, match.params);
 
       // CSRF：所有写操作必须携带与 Cookie 一致的令牌
@@ -271,7 +283,18 @@ export default {
       if (ctx.user) {
         exec.waitUntil(touchUser(env, ctx.user).catch(() => undefined));
       }
-      return withSecurityHeaders(new Response(res.body, { status: res.status, headers }));
+      let body: BodyInit | null = res.body;
+      if (
+        pageLookup &&
+        res.status === 200 &&
+        (res.headers.get('content-type') || '').includes('text/html')
+      ) {
+        // 仅缓存匿名公开 GET 的 200 HTML；HTML 里的 CSRF 令牌会被替换为占位符后入库
+        const html = await res.text();
+        exec.waitUntil(storeCachedPage(pageLookup, html, ctx.csrf));
+        body = html;
+      }
+      return withSecurityHeaders(new Response(body, { status: res.status, headers }));
     } catch (err) {
       console.error('unhandled_error', err);
       const ctx = await buildContext(req, env, exec, {}).catch(() => null);

@@ -3,6 +3,7 @@ import type { Category, Post, Topic, User } from './types';
 import type { TopicRow } from '../types';
 import { excerptOf, slugify } from './utils';
 import { renderMarkdown, extractMentions } from './markdown';
+import { invalidateMemo, memo } from './cache';
 
 export async function first<T>(env: Env, sql: string, ...params: unknown[]): Promise<T | null> {
   return env.DB.prepare(sql).bind(...params).first<T>();
@@ -15,9 +16,12 @@ export async function all<T>(env: Env, sql: string, ...params: unknown[]): Promi
 
 /* ------------------------------------------------------------------ 设置 */
 
-export async function getSettings(env: Env): Promise<Record<string, string>> {
-  const rows = await all<{ key: string; value: string }>(env, 'SELECT key, value FROM settings');
-  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+export function getSettings(env: Env): Promise<Record<string, string>> {
+  // 站点设置几乎不变：60 秒进程内缓存可省掉每请求一次 D1 读取；保存设置时主动失效
+  return memo('settings', 60_000, async () => {
+    const rows = await all<{ key: string; value: string }>(env, 'SELECT key, value FROM settings');
+    return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  });
 }
 
 export async function setSetting(env: Env, key: string, value: string): Promise<void> {
@@ -26,11 +30,13 @@ export async function setSetting(env: Env, key: string, value: string): Promise<
   )
     .bind(key, value)
     .run();
+  invalidateMemo('settings');
 }
 
 export async function hasUsers(env: Env): Promise<boolean> {
-  const row = await first<{ n: number }>(env, 'SELECT COUNT(*) AS n FROM users');
-  return (row?.n ?? 0) > 0;
+  // 只判断是否存在，不需要 COUNT(*) 扫完整张 users 表
+  const row = await first<{ ok: number }>(env, 'SELECT 1 AS ok FROM users LIMIT 1');
+  return !!row;
 }
 
 export async function countUsers(env: Env): Promise<number> {
@@ -155,19 +161,53 @@ export async function getTopic(env: Env, id: number): Promise<Topic | null> {
   return first<Topic>(env, 'SELECT * FROM topics WHERE id = ?', id);
 }
 
-export async function getTrendingTopics(env: Env, limit = 5): Promise<TopicRow[]> {
-  const since = Date.now() - 7 * 86400000;
-  return all<TopicRow>(
-    env,
-    `${TOPIC_SELECT} WHERE t.is_deleted = 0 AND t.last_post_at > ?
-     ORDER BY (t.reply_count * 4 + t.like_count * 3 + t.views * 0.1) DESC, t.last_post_at DESC LIMIT ?`,
-    since,
-    limit,
-  );
+export function getTrendingTopics(env: Env, limit = 5): Promise<TopicRow[]> {
+  return memo(`trending:${limit}`, 120_000, async () => {
+    const since = Date.now() - 7 * 86400000;
+    return all<TopicRow>(
+      env,
+      `${TOPIC_SELECT} WHERE t.is_deleted = 0 AND t.last_post_at > ?
+       ORDER BY (t.reply_count * 4 + t.like_count * 3 + t.views * 0.1) DESC, t.last_post_at DESC LIMIT ?`,
+      since,
+      limit,
+    );
+  });
+}
+
+// 浏览数在 isolate 内聚合后写回：每主题累计 20 次或跨 2 分钟才执行一次 UPDATE，
+// 把 D1 免费额度里宝贵的「行写入」消耗降低一个数量级（极端情况最多丢失尾部未刷新的计数）
+const VIEW_FLUSH_COUNT = 20;
+const VIEW_FLUSH_MS = 120_000;
+const VIEW_MAP_MAX = 1000;
+const pendingViews = new Map<number, { count: number; since: number }>();
+
+async function flushViews(env: Env, topicId: number): Promise<void> {
+  const pending = pendingViews.get(topicId);
+  if (!pending) return;
+  pendingViews.delete(topicId);
+  try {
+    await env.DB.prepare('UPDATE topics SET views = views + ? WHERE id = ?').bind(pending.count, topicId).run();
+  } catch {
+    const again = pendingViews.get(topicId);
+    if (again) again.count += pending.count;
+    else pendingViews.set(topicId, pending);
+  }
 }
 
 export async function incrementViews(env: Env, topicId: number): Promise<void> {
-  await env.DB.prepare('UPDATE topics SET views = views + 1 WHERE id = ?').bind(topicId).run();
+  const now = Date.now();
+  const pending = pendingViews.get(topicId);
+  if (!pending) {
+    pendingViews.set(topicId, { count: 1, since: now });
+    if (pendingViews.size > VIEW_MAP_MAX) {
+      const oldest = pendingViews.keys().next().value;
+      if (oldest !== undefined && oldest !== topicId) await flushViews(env, oldest);
+    }
+    return;
+  }
+  pending.count += 1;
+  if (pending.count < VIEW_FLUSH_COUNT && now - pending.since < VIEW_FLUSH_MS) return;
+  await flushViews(env, topicId);
 }
 
 /* ------------------------------------------------------------------ 回复 */
@@ -397,16 +437,18 @@ export async function getUserById(env: Env, id: string): Promise<User | null> {
   return first<User>(env, 'SELECT * FROM users WHERE id = ?', id);
 }
 
-export async function topMembers(env: Env, limit = 8): Promise<User[]> {
-  return all<User>(
-    env,
-    `SELECT * FROM users WHERE status != 'banned'
-     ORDER BY (topic_count * 3 + post_count) DESC, created_at ASC LIMIT ?`,
-    limit,
+export function topMembers(env: Env, limit = 8): Promise<User[]> {
+  return memo(`topMembers:${limit}`, 300_000, () =>
+    all<User>(
+      env,
+      `SELECT * FROM users WHERE status != 'banned'
+       ORDER BY (topic_count * 3 + post_count) DESC, created_at ASC LIMIT ?`,
+      limit,
+    ),
   );
 }
 
-export async function stats(env: Env): Promise<{
+export function stats(env: Env): Promise<{
   users: number;
   topics: number;
   posts: number;
@@ -414,19 +456,22 @@ export async function stats(env: Env): Promise<{
   online: number;
   newUsers: number;
 }> {
-  const row = await first<any>(
-    env,
-    `SELECT
-       (SELECT COUNT(*) FROM users) AS users,
-       (SELECT COUNT(*) FROM topics WHERE is_deleted = 0) AS topics,
-       (SELECT COUNT(*) FROM posts WHERE is_deleted = 0) AS posts,
-       (SELECT COUNT(*) FROM likes) AS likes,
-       (SELECT COUNT(*) FROM users WHERE last_seen_at > ?) AS online,
-       (SELECT COUNT(*) FROM users WHERE created_at > ?) AS newUsers`,
-    Date.now() - 5 * 60 * 1000,
-    Date.now() - 7 * 86400000,
-  );
-  return { users: 0, topics: 0, posts: 0, likes: 0, online: 0, newUsers: 0, ...(row || {}) };
+  // 页面侧栏与首页都会调用，6 个 COUNT 子查询很重：缓存 60 秒可显著减少全表扫描
+  return memo('stats', 60_000, async () => {
+    const row = await first<any>(
+      env,
+      `SELECT
+         (SELECT COUNT(*) FROM users) AS users,
+         (SELECT COUNT(*) FROM topics WHERE is_deleted = 0) AS topics,
+         (SELECT COUNT(*) FROM posts WHERE is_deleted = 0) AS posts,
+         (SELECT COUNT(*) FROM likes) AS likes,
+         (SELECT COUNT(*) FROM users WHERE last_seen_at > ?) AS online,
+         (SELECT COUNT(*) FROM users WHERE created_at > ?) AS newUsers`,
+      Date.now() - 5 * 60 * 1000,
+      Date.now() - 7 * 86400000,
+    );
+    return { users: 0, topics: 0, posts: 0, likes: 0, online: 0, newUsers: 0, ...(row || {}) };
+  });
 }
 
 export async function onlineUsers(env: Env, limit = 6): Promise<User[]> {
@@ -660,23 +705,26 @@ export async function topicsMentioning(env: Env, username: string, userId: strin
 
 /* ------------------------------------------------------------------ 标签 */
 
-/** 热门标签（近期非删除主题的 tags 聚合） */
-export async function popularTags(env: Env, limit = 30): Promise<{ name: string; count: number }[]> {
-  const rows = await all<{ tags: string }>(
-    env,
-    'SELECT tags FROM topics WHERE is_deleted = 0 AND tags != \'\' ORDER BY last_post_at DESC LIMIT 5000',
-  );
-  const counts = new Map<string, number>();
-  for (const r of rows) {
-    for (const raw of r.tags.split(',')) {
-      const name = raw.trim();
-      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+/** 热门标签（近期非删除主题的 tags 聚合，10 分钟进程内缓存） */
+export function popularTags(env: Env, limit = 30): Promise<{ name: string; count: number }[]> {
+  return memo(`popularTags:${limit}`, 600_000, async () => {
+    // 只取最近 2000 个主题：单次冷启动最多扫 2000 行，配合长缓存控制免费额度下的 D1 行读取
+    const rows = await all<{ tags: string }>(
+      env,
+      'SELECT tags FROM topics WHERE is_deleted = 0 AND tags != \'\' ORDER BY last_post_at DESC LIMIT 2000',
+    );
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      for (const raw of r.tags.split(',')) {
+        const name = raw.trim();
+        if (name) counts.set(name, (counts.get(name) || 0) + 1);
+      }
     }
-  }
-  return [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-    .slice(0, limit);
+    return [...counts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .slice(0, limit);
+  });
 }
 
 export async function topicsByTag(

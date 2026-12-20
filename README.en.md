@@ -302,6 +302,16 @@ seed.sql                # 6 initial categories
 
 Free-tier Workers (100k requests/day) and D1 (5M row reads/day) are easy prey for scrapers, AI-training crawlers, and vulnerability scanners. This project adds three layers — **the first is in code and active; the second and third need one click in the Cloudflare dashboard**.
 
+### Layer 0: Free-plan-friendly read/write reduction (built in)
+
+Everything here relies only on the Cache API and in-process caches included in Workers Free — no Workers Paid, no KV writes, no extra database:
+
+- **Anonymous public page cache**: anonymous GET responses for `/`, `/categories`, `/c/*`, `/t/*`, `/tags`, `/tags/*`, `/about`, `/privacy`, `/terms` are stored in the colo Cache API (15 s – 5 min). The CSRF token in cached HTML is kept as a placeholder and filled per visitor cookie; signed-in requests bypass the cache.
+- **Fewer D1 reads per request**: settings, site stats, trending topics, top members and popular tags use 60 s – 10 min in-process caches; signed-in requests merge profile + unread notifications + unread DMs into a single SQL query.
+- **Batched view counts**: views are accumulated per isolate per topic and flushed with one `UPDATE topics SET views = views + ?` after 20 views or 2 minutes, cutting D1 row writes sharply.
+- **Bounded short-query search**: sub-3-character LIKE fallback scans only the latest 1000 topics and 2000 posts, results are cached for 60 s, and popular tags aggregate only the latest 2000 topics.
+- Caches tolerate only brief staleness; writes invalidate matching entries in the current isolate, other nodes wait for TTL expiry.
+
 ### Layer 1: Application-level blocking (built in, `src/lib/botguard.ts`)
 
 Requests pass `guardRequest()` before routing and database access; a hit returns `403` with **zero D1 queries**:

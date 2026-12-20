@@ -124,11 +124,25 @@ export async function readSession(req: Request, secret: string): Promise<Session
   return payload;
 }
 
-export async function loadUser(env: Env, req: Request): Promise<User | null> {
+export type SessionUser = User & {
+  unread_notifications: number;
+  unread_dm: number;
+};
+
+export async function loadUser(env: Env, req: Request): Promise<SessionUser | null> {
   if (!env.SESSION_SECRET) return null;
   const session = await readSession(req, env.SESSION_SECRET);
   if (!session) return null;
-  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(session.uid).first<User>();
+  // 把用户资料与两个未读数合并为一条 SQL：已登录页面每次少 2 次 D1 往返
+  const user = await env.DB.prepare(
+    `SELECT u.*,
+            (SELECT COUNT(*) FROM notifications n WHERE n.user_id = u.id AND n.is_read = 0) AS unread_notifications,
+            (SELECT COALESCE(SUM(CASE WHEN c.user_a_id = u.id THEN c.a_unread ELSE c.b_unread END), 0)
+               FROM conversations c WHERE c.user_a_id = u.id OR c.user_b_id = u.id) AS unread_dm
+       FROM users u WHERE u.id = ?`,
+  )
+    .bind(session.uid)
+    .first<SessionUser>();
   if (!user) return null;
   if (user.token_version !== session.ver) return null;
   return user;

@@ -1,6 +1,7 @@
 import type { Env } from '../env';
 import type { TopicRow } from '../types';
 import { all, first, getTopicsByIds } from './db';
+import { memo } from './cache';
 import { escapeHtml } from './utils';
 
 /**
@@ -50,7 +51,7 @@ function emptyResult(page: number, perPage: number, mode: 'fts' | 'like', tookMs
   return { topics: [], total: 0, page, perPage, totalPages: 1, mode, tookMs };
 }
 
-export async function searchTopics(
+export function searchTopics(
   env: Env,
   rawQuery: string,
   opts: { page?: number; perPage?: number } = {},
@@ -58,10 +59,20 @@ export async function searchTopics(
   const query = (rawQuery || '').trim().slice(0, 80);
   const page = Math.max(1, opts.page || 1);
   const perPage = Math.min(Math.max(opts.perPage || 20, 1), 50);
-  const started = Date.now();
+  if (!query) return Promise.resolve(emptyResult(page, perPage, 'fts', 0));
+  // 相同查询 60 秒内直接复用结果，避免重复扫 FTS / LIKE（免费额度下按行读取计费）
+  return memo(`search:${query.toLowerCase()}|${page}|${perPage}`, 60_000, () =>
+    runSearch(env, query, page, perPage, Date.now()),
+  );
+}
 
-  if (!query) return emptyResult(page, perPage, 'fts', 0);
-
+async function runSearch(
+  env: Env,
+  query: string,
+  page: number,
+  perPage: number,
+  started: number,
+): Promise<SearchResult> {
   const match = buildMatchQuery(query);
   if (match) {
     try {
@@ -142,24 +153,33 @@ async function likeSearch(
     .slice(0, 6);
   const clause = `(t.title LIKE ? ESCAPE '\\' OR t.excerpt LIKE ? ESCAPE '\\'
         OR t.tags LIKE ? ESCAPE '\\' OR p.content LIKE ? ESCAPE '\\')`;
-  const where = `FROM topics t
-      LEFT JOIN posts p ON p.topic_id = t.id AND p.is_deleted = 0
-     WHERE t.is_deleted = 0
-       AND ${terms.map(() => clause).join(' AND ')}`;
-  const params = terms.flatMap((term) => {
+  // 短词（<3 字符，trigram 无法命中）兜底 LIKE 时只扫描最近 1000 个主题与 2000 条回复，
+  // 给全表扫描设上限，避免单次搜索在免费套餐里消耗掉大量 D1 行读取
+  const TOPIC_SCAN_LIMIT = 1000;
+  const POST_SCAN_LIMIT = 2000;
+  const where = `FROM (SELECT id, title, excerpt, tags, last_post_at FROM topics
+                       WHERE is_deleted = 0
+                       ORDER BY is_pinned DESC, last_post_at DESC LIMIT ?) t
+      LEFT JOIN (SELECT topic_id, content FROM posts
+                  WHERE is_deleted = 0 ORDER BY id DESC LIMIT ?) p
+        ON p.topic_id = t.id
+     WHERE ${terms.map(() => clause).join(' AND ')}`;
+  const patternParams = terms.flatMap((term) => {
     const pattern = `%${term.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     return [pattern, pattern, pattern, pattern];
   });
+  const scanParams = [TOPIC_SCAN_LIMIT, POST_SCAN_LIMIT];
 
   const [rows, countRow] = await Promise.all([
     all<{ id: number }>(
       env,
       `SELECT t.id AS id, MAX(t.last_post_at) AS ts ${where} GROUP BY t.id ORDER BY ts DESC LIMIT ? OFFSET ?`,
-      ...params,
+      ...scanParams,
+      ...patternParams,
       perPage,
       (page - 1) * perPage,
     ),
-    first<{ n: number }>(env, `SELECT COUNT(DISTINCT t.id) AS n ${where}`, ...params),
+    first<{ n: number }>(env, `SELECT COUNT(DISTINCT t.id) AS n ${where}`, ...scanParams, ...patternParams),
   ]);
 
   const ids = rows.map((r) => Number(r.id));
