@@ -276,12 +276,13 @@ src/
 └── views/              # layout (shell + sidebar), pages, admin, messages, tags, ui (icons/avatar/pagination)
 public/                 # app.css, app.js, favicon.svg (Workers Assets)
 migrations/0000_init.sql # Full initial schema (email verification / FTS / DMs / audit & mute)
+migrations/0001_rate_limits.sql # Cross-isolate rate-limit counters for auth
 seed.sql                # 6 initial categories
 ```
 
 ## Data Model
 
-`users` `oauth_accounts` `email_tokens` `categories` `topics` `posts` `likes` `bookmarks` `notifications` `reports` `conversations` `messages` `audit_logs` `settings`
+`users` `oauth_accounts` `email_tokens` `categories` `topics` `posts` `likes` `bookmarks` `notifications` `reports` `conversations` `messages` `audit_logs` `settings` `rate_limits`
 
 - Content uses soft delete (`is_deleted`) for author self-deletion and audit; admin moderation deletes are **hard deletes** that clean up replies, likes, bookmarks, notifications and reclaim counters
 - `topics.reply_count / like_count / views` and `categories.*_count` are denormalized counters updated in the same batch as writes — list queries need zero JOIN aggregation
@@ -324,6 +325,8 @@ The same layer rate-limits per IP via the **native Workers Rate Limiting binding
 
 > CSS/JS/icons are served from Workers Assets without hitting the Worker, so "40/min" effectively means ~40 page views per minute — normal usage never hits it.
 > Local development without the binding falls back to Cache API / in-memory buckets (same thresholds, see `src/index.ts`).
+
+Login / register / setup `POST`s have an additional brute-force limit: **15 requests / 10 minutes per IP**, counted in the D1 `rate_limits` table (a single atomic UPSERT), so the quota is shared across isolates, cold starts, and scaling; exceeding it returns `429` + `Retry-After`. Only if D1 fails does it fall back to the per-isolate memory bucket.
 
 `robots.txt` also disallows the AI crawlers (belt and braces) and excludes `/admin`, `/api/`, `/search`, `/notifications` from indexing.
 

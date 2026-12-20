@@ -276,12 +276,13 @@ src/
 └── views/              # layout（壳 + 侧栏）、pages、admin、messages、tags、ui（图标/头像/分页）
 public/                 # app.css、app.js、favicon.svg（Workers Assets）
 migrations/0000_init.sql # 全量初始化（含邮箱验证 / FTS / 私信 / 审计与禁言）
+migrations/0001_rate_limits.sql # 登录 / 注册跨 isolate 限流计数
 seed.sql                # 6 个初始板块
 ```
 
 ## 数据模型
 
-`users` `oauth_accounts` `email_tokens` `categories` `topics` `posts` `likes` `bookmarks` `notifications` `reports` `conversations` `messages` `audit_logs` `settings`
+`users` `oauth_accounts` `email_tokens` `categories` `topics` `posts` `likes` `bookmarks` `notifications` `reports` `conversations` `messages` `audit_logs` `settings` `rate_limits`
 
 - 内容软删除（`is_deleted`）供前台作者自删与审计；后台版务删除为**硬删除**，连同回复、点赞、收藏、通知一并清理并回收计数
 - `topics.reply_count / like_count / views` 与 `categories.*_count` 为冗余计数，写入时同批更新，保证列表查询零 JOIN 聚合
@@ -324,6 +325,8 @@ seed.sql                # 6 个初始板块
 
 > 页面里的 CSS/JS/图标走 Workers Assets，不经过 Worker，所以「40 次/分」实际约等于每分钟浏览 40 个页面，正常使用碰不到。
 > 本地开发没有 binding 时会自动回退到 Cache API / 内存桶（阈值同上，见 `src/index.ts`）。
+
+登录 / 注册 / 初始化这几个 `POST` 另有防爆破限流：**同一 IP 15 次 / 10 分钟**，计数存 D1 `rate_limits` 表（单条 UPSERT 原子自增），跨 isolate / 冷启动 / 扩容都共享同一配额；超限返回 `429` + `Retry-After`。D1 异常时才回退到 isolate 内存桶。
 
 `robots.txt` 同时声明拒绝上述 AI 爬虫（双保险），并把 `/admin`、`/api/`、`/search`、`/notifications` 等排除在收录之外。
 

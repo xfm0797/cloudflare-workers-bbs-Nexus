@@ -18,6 +18,7 @@ import {
 } from './lib/utils';
 import { dispatch } from './router';
 import { guardRequest, tooManyRequests } from './lib/botguard';
+import { durableRateLimit } from './lib/ratelimit';
 import { errorPage } from './views/pages';
 
 // 路由注册（副作用导入）
@@ -53,9 +54,15 @@ function withSecurityHeaders(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-function rateRule(path: string, method: string): { key: string; limit: number; window: number } | null {
+function rateRule(
+  path: string,
+  method: string,
+): { key: string; limit: number; window: number; durable?: boolean } | null {
   if (method !== 'POST') return null;
-  if (path === '/login' || path === '/register' || path === '/setup') return { key: 'auth', limit: 15, window: 600_000 };
+  // 登录 / 注册 / 初始化关系到账号安全，用 D1 持久化计数，跨 isolate 生效
+  if (path === '/login' || path === '/register' || path === '/setup') {
+    return { key: 'auth', limit: 15, window: 600_000, durable: true };
+  }
   if (path === '/new' || path.endsWith('/reply')) return { key: 'post', limit: 20, window: 600_000 };
   if (path === '/messages' || path.startsWith('/messages/')) return { key: 'dm', limit: 60, window: 600_000 };
   if (path.startsWith('/api/')) return { key: 'api', limit: 240, window: 60_000 };
@@ -215,7 +222,10 @@ export default {
       const rule = rateRule(path, method);
       if (rule) {
         const ip = clientIp(req);
-        const result = rateLimit(`${rule.key}:${ip}`, rule.limit, rule.window);
+        const key = `${rule.key}:${ip}`;
+        const result = rule.durable
+          ? await durableRateLimit(env, key, rule.limit, rule.window)
+          : rateLimit(key, rule.limit, rule.window);
         if (!result.ok) {
           const ctx = await buildContext(req, env, exec, match.params);
           if (path.startsWith('/api/')) {
@@ -223,7 +233,11 @@ export default {
               'retry-after': String(result.retryAfter),
             });
           }
-          return withSecurityHeaders(ctx.html(errorPage(ctx, 429, ctx.t('error.rateLimit')), 429));
+          return withSecurityHeaders(
+            ctx.html(errorPage(ctx, 429, ctx.t('error.rateLimit')), 429, {
+              headers: { 'retry-after': String(result.retryAfter) },
+            }),
+          );
         }
       }
 
